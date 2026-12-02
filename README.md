@@ -63,7 +63,7 @@ Example crontab (every 5 minutes):
   1. `online` flips `true` ↔ `false`, or
   2. absolute `|Δ token_gold|` ≥ `TOKEN_JUMP_GOLD` (default **10000**; both up and down).
 - Other field changes are logged and saved, but do **not** ping Discord.
-- A separate **scheduled report** path (`FORCE_TOKEN_REPORT=1` / `REPORT_ONLY=1`) always posts the current US token (+ Draenor online), even if unchanged.
+- A separate **scheduled report** path (`FORCE_TOKEN_REPORT=1` / `REPORT_ONLY=1`) always posts the current US token (and time) only, even if unchanged.
 - If `DISCORD_WEBHOOK_URL` is unset, the script still polls and updates state (useful for a dry run).
 - Transient fetch errors are logged; the loop keeps running.
 
@@ -110,7 +110,6 @@ Scheduled token report:
 Time: `2026-12-02 17:00:00 UTC` / `2026-12-02 09:00:00 PST`
 
 • **token**: `407,065` gold
-• **Draenor**: `UP`
 ```
 
 ## Hosted on GitHub Actions (recommended)
@@ -119,27 +118,37 @@ Private repo: https://github.com/jasonh2099/WoW-Realm-Status
 
 ### Change alerts (every ~5 minutes)
 
-`.github/workflows/draenor-status.yml` runs about every **5 minutes** and also supports **Run workflow** (workflow_dispatch).
+`.github/workflows/draenor-status.yml` runs about every **5 minutes** (`3-59/5`) and also supports **Run workflow** (workflow_dispatch).
 
 1. Repo secret `DISCORD_WEBHOOK_URL` must be set (Settings → Secrets and variables → Actions).
 2. Each run restores `state.json` from the Actions cache, polls once, then saves state back — so Discord only fires on online flips / large token jumps (not every run, and not on population/lock noise).
 3. First run with an empty cache writes initial state and does **not** notify Discord (unless you later set `NOTIFY_ON_FIRST`).
 4. Optional: set Actions env `TOKEN_JUMP_GOLD` (default `10000`) to tune the token alert size.
+5. **Important:** a successful status poll with Draenor already `online=true` and unchanged is expected to be **silent** in Discord. Only UP↔DOWN flips ping.
 
 ### Daily token reports (9:00 / 17:00 America/Vancouver intent)
 
-`.github/workflows/daily-token-report.yml` posts the current US token (+ Draenor online) twice a day via `FORCE_TOKEN_REPORT=1`, independent of change alerts.
+`.github/workflows/daily-token-report.yml` posts the current US token (time + gold only) twice a day via `FORCE_TOKEN_REPORT=1`, independent of change alerts.
 
 GitHub Actions cron is **UTC-only**. Crons used:
 
 | Cron (UTC) | Intent (America/Vancouver) |
 | --- | --- |
-| `0 17 * * *` | 09:00 Pacific **Standard** Time |
-| `0 1 * * *` | 17:00 Pacific **Standard** Time |
+| `3 17 * * *` | ~09:03 Pacific **Standard** Time |
+| `3 1 * * *` | ~17:03 Pacific **Standard** Time |
 
-**DST caveat:** during Pacific Daylight Time these fire one hour later locally (10:00 / 18:00 PDT). Prefer America/Vancouver intent; adjust the UTC crons if you need strict PDT clock times.
+**DST caveat:** during Pacific Daylight Time these fire one hour later locally (~10:03 / ~18:03 PDT). Prefer America/Vancouver intent; adjust the UTC crons if you need strict PDT clock times.
 
-Manual triggers:
+**Schedule reliability:** GitHub can delay or drop `schedule` runs under load; private-repo crons sometimes need a cron-expression commit to re-register. If Actions shows only `workflow_dispatch` history for hours, check for `event=schedule` runs and re-nudge cron if needed. Making the repo public (or GitHub Pro) can also improve schedule reliability while keeping the webhook in Actions secrets.
+
+### Verify manually (UI)
+
+1. Open [Actions → Draenor status poll](https://github.com/jasonh2099/WoW-Realm-Status/actions/workflows/draenor-status.yml)
+2. Click **Run workflow** → branch `main` → **Run workflow**
+3. Open the new run → **poll** job → **Poll Draenor (once)**
+4. Expect a line like `Draenor online=True ...` and either `posted Discord update` (flip happened) or `no changes (online=True; Discord only on true↔false flips ...)` (quiet is correct)
+
+CLI:
 
 ```bash
 gh workflow run draenor-status.yml --repo jasonh2099/WoW-Realm-Status

@@ -329,7 +329,11 @@ def poll_once(
     # Always persist full snapshot so ignored fields still baseline correctly.
     save_state(state_path, snapshot)
     if not changes:
-        print("no changes")
+        print(
+            "no changes "
+            f"(online={snapshot.get('online')!r}; Discord only on true↔false flips "
+            f"or |Δtoken|≥{token_jump_gold})"
+        )
         return 0
 
     print("changes:", ", ".join(f"{k}: {o!r}->{n!r}" for k, o, n in changes))
@@ -338,7 +342,10 @@ def poll_once(
     if ignored:
         print("ignored for Discord:", ", ".join(ignored))
     if not notify:
-        print("no Discord-worthy changes (state updated)")
+        print(
+            "no Discord-worthy changes (state updated); "
+            "online alerts require a true↔false flip"
+        )
         return 0
 
     if not webhook_url:

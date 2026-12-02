@@ -1,16 +1,17 @@
 name: Daily US token report
 
-# Intent: 09:00 and 17:00 America/Vancouver.
+# Intent: ~09:00 and ~17:00 America/Vancouver.
 # GitHub Actions cron is UTC-only, so these use Pacific *Standard* Time offsets:
-#   17:00 UTC = 09:00 PST
-#   01:00 UTC = 17:00 PST
+#   17:03 UTC ≈ 09:03 PST
+#   01:03 UTC ≈ 17:03 PST
 # During Pacific Daylight Time (roughly Mar–Nov) posts land one hour later locally
-# (10:00 / 18:00 PDT). Prefer America/Vancouver intent; adjust crons if strict PDT needed.
+# (~10:03 / ~18:03 PDT). Prefer America/Vancouver intent; adjust crons if strict PDT needed.
 
 on:
   schedule:
-    - cron: "0 17 * * *" # 09:00 America/Vancouver (PST)
-    - cron: "0 1 * * *" # 17:00 America/Vancouver (PST)
+    # Minute nudged from :00 → :03 so GitHub re-registers schedules (same PST intent).
+    - cron: "3 17 * * *" # ~09:03 America/Vancouver (PST)
+    - cron: "3 1 * * *" # ~17:03 America/Vancouver (PST)
   workflow_dispatch:
 
 permissions:
