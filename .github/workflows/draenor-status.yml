@@ -41,4 +41,6 @@ jobs:
         env:
           DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
           RUN_ONCE: "1"
+          # Absolute |Δ token_gold| to Discord-notify (default 10000 if unset)
+          TOKEN_JUMP_GOLD: "10000"
         run: python3 monitor.py

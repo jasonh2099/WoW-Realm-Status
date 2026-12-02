@@ -166,6 +166,36 @@ def diff_fields(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, Any
     return changes
 
 
+def is_online_flip(old: Any, new: Any) -> bool:
+    """True↔False only; ignore unknown/None transitions for Discord."""
+    return isinstance(old, bool) and isinstance(new, bool) and old != new
+
+
+def is_token_jump(old: Any, new: Any, threshold: int) -> bool:
+    """Absolute gold delta ≥ threshold (increase or decrease). Skip if either side missing."""
+    if old is None or new is None:
+        return False
+    try:
+        return abs(int(new) - int(old)) >= threshold
+    except (TypeError, ValueError):
+        return False
+
+
+def discord_worthy_changes(
+    changes: list[tuple[str, Any, Any]],
+    *,
+    token_jump_gold: int,
+) -> list[tuple[str, Any, Any]]:
+    """Discord only on online flips or large token jumps; other diffs stay state-only."""
+    worthy: list[tuple[str, Any, Any]] = []
+    for key, old, new in changes:
+        if key == "online" and is_online_flip(old, new):
+            worthy.append((key, old, new))
+        elif key == "token_gold" and is_token_jump(old, new, token_jump_gold):
+            worthy.append((key, old, new))
+    return worthy
+
+
 def format_value(value: Any) -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
@@ -220,7 +250,13 @@ def post_discord(webhook_url: str, content: str) -> None:
         raise RuntimeError(f"Discord webhook HTTP {exc.code}: {body[:500]}") from exc
 
 
-def poll_once(state_path: Path, webhook_url: str | None, *, notify_on_first: bool) -> int:
+def poll_once(
+    state_path: Path,
+    webhook_url: str | None,
+    *,
+    notify_on_first: bool,
+    token_jump_gold: int,
+) -> int:
     realm = fetch_realm()
     token = fetch_token()
     snapshot = snapshot_from_realm(realm, token)
@@ -243,8 +279,6 @@ def poll_once(state_path: Path, webhook_url: str | None, *, notify_on_first: boo
                 f"**WoW realm monitor started — {REALM_NAME} (US)**\n"
                 f"Time: `{now.strftime('%Y-%m-%d %H:%M:%S UTC')}`\n\n"
                 f"• **status**: `{format_online(snapshot['online'])}`\n"
-                f"• **population**: `{format_value(snapshot['population'])}`\n"
-                f"• **type**: `{format_value(snapshot['type'])}`\n"
                 f"• **token**: `{format_value(snapshot['token_gold'])}` gold"
             )
             post_discord(webhook_url, content)
@@ -254,17 +288,26 @@ def poll_once(state_path: Path, webhook_url: str | None, *, notify_on_first: boo
         return 0
 
     changes = diff_fields(prev_snap, snapshot)
+    # Always persist full snapshot so ignored fields still baseline correctly.
     save_state(state_path, snapshot)
     if not changes:
         print("no changes")
         return 0
 
     print("changes:", ", ".join(f"{k}: {o!r}->{n!r}" for k, o, n in changes))
+    notify = discord_worthy_changes(changes, token_jump_gold=token_jump_gold)
+    ignored = [k for k, _, _ in changes if k not in {n[0] for n in notify}]
+    if ignored:
+        print("ignored for Discord:", ", ".join(ignored))
+    if not notify:
+        print("no Discord-worthy changes (state updated)")
+        return 0
+
     if not webhook_url:
         print("DISCORD_WEBHOOK_URL unset; skipping notify", file=sys.stderr)
         return 0
 
-    post_discord(webhook_url, build_discord_content(REALM_NAME, changes, now))
+    post_discord(webhook_url, build_discord_content(REALM_NAME, notify, now))
     print("posted Discord update")
     return 0
 
@@ -275,6 +318,10 @@ def main(argv: list[str]) -> int:
     once = "--once" in argv or os.environ.get("RUN_ONCE", "").lower() in {"1", "true", "yes"}
     notify_on_first = os.environ.get("NOTIFY_ON_FIRST", "").lower() in {"1", "true", "yes"}
     interval = env_int("POLL_INTERVAL_SECONDS", 240)  # default ~4 minutes
+    token_jump_gold = env_int("TOKEN_JUMP_GOLD", 10000)
+    if token_jump_gold < 0:
+        print("warning: TOKEN_JUMP_GOLD < 0; clamping to 0", file=sys.stderr)
+        token_jump_gold = 0
     state_path = Path(os.environ.get("STATE_FILE", str(DEFAULT_STATE_FILE))).expanduser()
     webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip() or None
 
@@ -289,12 +336,25 @@ def main(argv: list[str]) -> int:
         )
 
     if once:
-        return poll_once(state_path, webhook_url, notify_on_first=notify_on_first)
+        return poll_once(
+            state_path,
+            webhook_url,
+            notify_on_first=notify_on_first,
+            token_jump_gold=token_jump_gold,
+        )
 
-    print(f"polling every {interval}s; state={state_path}")
+    print(
+        f"polling every {interval}s; state={state_path}; "
+        f"token_jump_gold={token_jump_gold}"
+    )
     while True:
         try:
-            poll_once(state_path, webhook_url, notify_on_first=notify_on_first)
+            poll_once(
+                state_path,
+                webhook_url,
+                notify_on_first=notify_on_first,
+                token_jump_gold=token_jump_gold,
+            )
             notify_on_first = False
         except Exception as exc:  # noqa: BLE001 — keep loop alive across transient failures
             print(f"error: {exc}", file=sys.stderr)
