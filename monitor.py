@@ -247,14 +247,13 @@ def build_discord_content(realm_name: str, changes: list[tuple[str, Any, Any]], 
 
 
 def build_token_report_content(snapshot: dict[str, Any], when: datetime) -> str:
-    """Scheduled snapshot: current US token (+ Draenor online), even if unchanged."""
+    """Scheduled snapshot: current US token price (and time), even if unchanged."""
     return "\n".join(
         [
             "**WoW token report — US**",
             f"Time: {format_when(when)}",
             "",
             f"• **token**: `{format_value(snapshot.get('token_gold'))}` gold",
-            f"• **Draenor**: `{format_online(snapshot.get('online'))}`",
         ]
     )
 
@@ -301,7 +300,7 @@ def poll_once(
         f"token={snapshot['token_gold']}"
     )
 
-    # Scheduled report path: always refresh state and post current token (+ Draenor).
+    # Scheduled report path: always refresh state and post current token price.
     if force_token_report:
         save_state(state_path, snapshot)
         if not webhook_url:
