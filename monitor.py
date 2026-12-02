@@ -203,6 +203,13 @@ def discord_worthy_changes(
     return worthy
 
 
+# Discord embed colors (tasteful, not neon spam).
+COLOR_UP = 0x57F287  # Discord green
+COLOR_DOWN = 0xED4245  # Discord red
+COLOR_TOKEN = 0xF1C40F  # gold
+COLOR_NEUTRAL = 0x5865F2  # blurple (mixed / startup)
+
+
 def format_value(value: Any) -> str:
     if isinstance(value, bool):
         return "yes" if value else "no"
@@ -214,6 +221,7 @@ def format_value(value: Any) -> str:
 
 
 def format_online(value: Any) -> str:
+    """Plain UP/DOWN label (logs / fallbacks)."""
     if value is True:
         return "UP"
     if value is False:
@@ -221,45 +229,130 @@ def format_online(value: Any) -> str:
     return "unknown"
 
 
-def format_when(when: datetime) -> str:
+def format_online_status(value: Any) -> str:
+    """Emoji + UP/DOWN for Discord embeds."""
+    if value is True:
+        return "🟢 UP"
+    if value is False:
+        return "🔴 DOWN"
+    return "⚪ unknown"
+
+
+def format_when_footer(when: datetime) -> str:
     utc = when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
     # Prefer zone name over %Z — some tzdata builds label Vancouver oddly (e.g. "MST").
     local_dt = when.astimezone(PACIFIC)
     local = local_dt.strftime("%Y-%m-%d %H:%M:%S") + " America/Vancouver"
-    return f"`{utc}` / `{local}`"
+    return f"{utc} · {local}"
 
 
-def build_discord_content(realm_name: str, changes: list[tuple[str, Any, Any]], when: datetime) -> str:
-    lines = [
-        f"**WoW realm update — {realm_name} (US)**",
-        f"Time: {format_when(when)}",
-        "",
-    ]
+def _embed_base(title: str, *, color: int, when: datetime) -> dict[str, Any]:
+    return {
+        "title": title,
+        "color": color,
+        "timestamp": when.astimezone(timezone.utc).isoformat().replace("+00:00", "Z"),
+        "footer": {"text": format_when_footer(when)},
+    }
+
+
+def build_change_embed(
+    realm_name: str,
+    changes: list[tuple[str, Any, Any]],
+    when: datetime,
+) -> dict[str, Any]:
+    """Compact change-alert embed: status flips and/or large token jumps only."""
+    fields: list[dict[str, Any]] = []
+    online_new: Any = None
+    has_online = False
+    has_token = False
+
     for key, old, new in changes:
         if key == "online":
-            lines.append(f"• **status**: `{format_online(old)}` → `{format_online(new)}`")
+            has_online = True
+            online_new = new
+            fields.append(
+                {
+                    "name": "Status",
+                    "value": f"{format_online_status(old)} → {format_online_status(new)}",
+                    "inline": True,
+                }
+            )
         elif key == "token_gold":
-            lines.append(f"• **token**: `{format_value(old)}` → `{format_value(new)}` gold")
+            has_token = True
+            fields.append(
+                {
+                    "name": "🪙 Token",
+                    "value": f"`{format_value(old)}` → `{format_value(new)}` gold",
+                    "inline": True,
+                }
+            )
         else:
-            label = key.replace("_", " ")
-            lines.append(f"• **{label}**: `{format_value(old)}` → `{format_value(new)}`")
-    return "\n".join(lines)
+            label = key.replace("_", " ").title()
+            fields.append(
+                {
+                    "name": label,
+                    "value": f"`{format_value(old)}` → `{format_value(new)}`",
+                    "inline": True,
+                }
+            )
+
+    if has_online and not has_token:
+        color = COLOR_UP if online_new is True else COLOR_DOWN
+    elif has_token and not has_online:
+        color = COLOR_TOKEN
+    else:
+        color = COLOR_NEUTRAL
+
+    embed = _embed_base(f"{realm_name} (US) — Realm Update", color=color, when=when)
+    embed["fields"] = fields
+    return embed
 
 
-def build_token_report_content(snapshot: dict[str, Any], when: datetime) -> str:
-    """Scheduled snapshot: current US token price (and time), even if unchanged."""
-    return "\n".join(
-        [
-            "**WoW token report — US**",
-            f"Time: {format_when(when)}",
-            "",
-            f"• **token**: `{format_value(snapshot.get('token_gold'))}` gold",
-        ]
-    )
+def build_token_report_embed(snapshot: dict[str, Any], when: datetime) -> dict[str, Any]:
+    """Scheduled snapshot: current US token (and time) only — no Draenor status line."""
+    embed = _embed_base("WoW Token Report — US", color=COLOR_TOKEN, when=when)
+    embed["fields"] = [
+        {
+            "name": "🪙 Token",
+            "value": f"`{format_value(snapshot.get('token_gold'))}` gold",
+            "inline": True,
+        }
+    ]
+    return embed
 
 
-def post_discord(webhook_url: str, content: str) -> None:
-    payload = {"content": content[:1900]}
+def build_startup_embed(snapshot: dict[str, Any], when: datetime) -> dict[str, Any]:
+    """Optional first-run snapshot when NOTIFY_ON_FIRST is set."""
+    embed = _embed_base(f"{REALM_NAME} (US) — Monitor Started", color=COLOR_NEUTRAL, when=when)
+    embed["fields"] = [
+        {
+            "name": "Status",
+            "value": format_online_status(snapshot.get("online")),
+            "inline": True,
+        },
+        {
+            "name": "🪙 Token",
+            "value": f"`{format_value(snapshot.get('token_gold'))}` gold",
+            "inline": True,
+        },
+    ]
+    return embed
+
+
+def post_discord(
+    webhook_url: str,
+    *,
+    embeds: list[dict[str, Any]] | None = None,
+    content: str | None = None,
+) -> None:
+    """POST a Discord webhook. Prefer embeds; never log the webhook URL."""
+    payload: dict[str, Any] = {}
+    if content:
+        payload["content"] = content[:1900]
+    if embeds:
+        payload["embeds"] = embeds[:10]
+    if not payload:
+        raise ValueError("Discord payload needs content or embeds")
     req = urllib.request.Request(
         webhook_url,
         data=json.dumps(payload).encode("utf-8"),
@@ -300,26 +393,20 @@ def poll_once(
         f"token={snapshot['token_gold']}"
     )
 
-    # Scheduled report path: always refresh state and post current token price.
+    # Scheduled report path: always refresh state and post current token only.
     if force_token_report:
         save_state(state_path, snapshot)
         if not webhook_url:
             print("DISCORD_WEBHOOK_URL unset; skipping token report", file=sys.stderr)
             return 0
-        post_discord(webhook_url, build_token_report_content(snapshot, now))
+        post_discord(webhook_url, embeds=[build_token_report_embed(snapshot, now)])
         print("posted scheduled Discord token report")
         return 0
 
     if not isinstance(prev_snap, dict):
         save_state(state_path, snapshot)
         if notify_on_first and webhook_url:
-            content = (
-                f"**WoW realm monitor started — {REALM_NAME} (US)**\n"
-                f"Time: {format_when(now)}\n\n"
-                f"• **status**: `{format_online(snapshot['online'])}`\n"
-                f"• **token**: `{format_value(snapshot['token_gold'])}` gold"
-            )
-            post_discord(webhook_url, content)
+            post_discord(webhook_url, embeds=[build_startup_embed(snapshot, now)])
             print("posted initial Discord snapshot")
         else:
             print("saved initial state (no Discord notify)")
@@ -352,7 +439,7 @@ def poll_once(
         print("DISCORD_WEBHOOK_URL unset; skipping notify", file=sys.stderr)
         return 0
 
-    post_discord(webhook_url, build_discord_content(REALM_NAME, notify, now))
+    post_discord(webhook_url, embeds=[build_change_embed(REALM_NAME, notify, now)])
     print("posted Discord update")
     return 0
 

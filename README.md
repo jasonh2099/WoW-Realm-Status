@@ -93,24 +93,21 @@ For GitHub Actions, set a repository variable or edit the workflow `env:` block 
 
 ## Discord message shapes
 
-Change alert:
+Posts use a single Discord **embed** (not plain text). Filters are unchanged.
 
-```
-**WoW realm update — Draenor (US)**
-Time: `2026-12-02 00:20:00 UTC` / `2026-12-01 16:20:00 PST`
+Change alert embed:
 
-• **status**: `DOWN` → `UP`
-• **token**: `407,065` → `420,000` gold
-```
+- Title: `Draenor (US) — Realm Update`
+- **Status** field: `🔴 DOWN → 🟢 UP` (or the reverse)
+- **🪙 Token** field (when jumped): `` `407,065` → `420,000` gold ``
+- Color: green on UP, red on DOWN, gold for token-only, blurple if both
+- Footer: UTC · America/Vancouver
 
-Scheduled token report:
+Scheduled token report embed (token-only):
 
-```
-**WoW token report — US**
-Time: `2026-12-02 17:00:00 UTC` / `2026-12-02 09:00:00 PST`
-
-• **token**: `407,065` gold
-```
+- Title: `WoW Token Report — US`
+- **🪙 Token** field: `` `407,065` gold ``
+- Gold accent color; no Draenor online line
 
 ## Hosted on GitHub Actions (recommended)
 
