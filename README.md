@@ -112,15 +112,15 @@ Scheduled token report embed (token-only):
 
 ## Hosted on GitHub Actions (recommended)
 
-Private repo: https://github.com/jasonh2099/WoW-Realm-Status
+Repo: https://github.com/jasonh2099/WoW-Realm-Status (now **public**)
 
-### ⚠️ Native `schedule` does not fire here
+### ⚠️ Native `schedule` still does not fire
 
-On this **private Free-tier** repo, Actions history shows only manual `workflow_dispatch` runs — **`event=schedule` count is 0** despite cron entries in both workflows. Cron nudge commits did not fix it.
+Even after making the repo public and re-nudging crons, Actions history still shows **`event=schedule` = 0**. Manual/`repository_dispatch` runs succeed and Discord posts.
 
-**Practical free fix:** keep the repo private and drive the workflows with an external cron (cron-job.org) via `repository_dispatch`. Step-by-step: **[docs/EXTERNAL_CRON.md](docs/EXTERNAL_CRON.md)**.
+**Required free fix:** drive workflows with an external cron (cron-job.org) via `repository_dispatch`. Step-by-step: **[docs/EXTERNAL_CRON.md](docs/EXTERNAL_CRON.md)**.
 
-Alternative: make the repo **public** (webhook stays in Actions secrets) — that often restores native schedules, but is a visibility trade-off.
+Native `schedule` entries remain as a fallback if GitHub starts honoring them later.
 
 ### Change alerts
 
