@@ -1,0 +1,44 @@
+name: Draenor status poll
+
+on:
+  schedule:
+    # ~every 5 minutes (GitHub may delay schedules under load)
+    - cron: "*/5 * * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  poll:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Persist state.json across runs so we only Discord on real changes.
+      # Each run writes a new cache entry; restore-keys picks the newest prior one.
+      - name: Restore last state
+        uses: actions/cache@v4
+        with:
+          path: state.json
+          key: draenor-state-${{ github.run_id }}
+          restore-keys: |
+            draenor-state-
+
+      - name: Require Discord webhook secret
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL secret is not set" >&2
+            exit 1
+          fi
+          echo "DISCORD_WEBHOOK_URL secret is present (value redacted)"
+
+      - name: Poll Draenor (once)
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RUN_ONCE: "1"
+        run: python3 monitor.py
