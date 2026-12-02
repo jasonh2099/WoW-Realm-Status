@@ -1,17 +1,17 @@
-# External cron (required for private Free repos)
+# External cron (required — native schedule still silent)
 
 ## Why
 
-GitHub Actions **`schedule` (cron) has never fired** on this private Free-tier repo.
+GitHub Actions **`schedule` (cron) still does not fire** on this repo.
 
-Evidence (as of 2026-12-02 afternoon America/Vancouver):
+Evidence (2026-12-02 afternoon America/Vancouver):
 
 | Filter | Count |
 | --- | --- |
-| All workflow runs | **3** (all `workflow_dispatch`) |
-| `event=schedule` | **0** |
+| `event=schedule` | **0** (still, after public + cron rebinds) |
+| Working triggers | `workflow_dispatch`, `repository_dispatch` |
 
-Both workflows stay `state: active`, and manual **Run workflow** succeeds — only native cron is dead. Relying on Actions `schedule` alone means **no Discord alerts**.
+Repo is now **public**; workflows are `active`; Discord secret works; `repository_dispatch` successfully posts embeds. Native cron alone still means **no continuous Discord alerts**.
 
 ## Recommended free fix: cron-job.org → `repository_dispatch`
 
@@ -82,9 +82,9 @@ curl -sS -o /dev/null -w "%{http_code}\n" -X POST \
 
 `204` = success. Then check Actions.
 
-## Alternative: make the repo public
+## Note on public visibility
 
-Making **WoW-Realm-Status** public can restore reliable Actions schedules (webhook stays in Actions secrets). That is a visibility trade-off, not a code change. Prefer external cron if you want the repo private.
+This repo is already **public**. That did **not** immediately restore `schedule` runs. Keep using external cron until Actions history shows `event=schedule` runs appearing on their own.
 
 ## Manual triggers (no cron)
 
