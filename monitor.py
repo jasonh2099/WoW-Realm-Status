@@ -12,6 +12,9 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
+
+PACIFIC = ZoneInfo("America/Vancouver")
 
 # Persisted-query documentId from Blizzard's realm-status bundle (APQ required).
 REALM_QUERY_HASH = "e890f42a5375f136b9f9165408fb2bc372cc5f88be0b21e7dc681a70d9999c67"
@@ -46,6 +49,10 @@ def env_int(name: str, default: int) -> int:
     if raw is None or raw.strip() == "":
         return default
     return int(raw)
+
+
+def env_truthy(name: str) -> bool:
+    return os.environ.get(name, "").lower() in {"1", "true", "yes"}
 
 
 def http_json(url: str, payload: dict[str, Any] | None = None) -> Any:
@@ -214,10 +221,18 @@ def format_online(value: Any) -> str:
     return "unknown"
 
 
+def format_when(when: datetime) -> str:
+    utc = when.astimezone(timezone.utc).strftime("%Y-%m-%d %H:%M:%S UTC")
+    # Prefer zone name over %Z — some tzdata builds label Vancouver oddly (e.g. "MST").
+    local_dt = when.astimezone(PACIFIC)
+    local = local_dt.strftime("%Y-%m-%d %H:%M:%S") + " America/Vancouver"
+    return f"`{utc}` / `{local}`"
+
+
 def build_discord_content(realm_name: str, changes: list[tuple[str, Any, Any]], when: datetime) -> str:
     lines = [
         f"**WoW realm update — {realm_name} (US)**",
-        f"Time: `{when.astimezone(timezone.utc).strftime('%Y-%m-%d %H:%M:%S UTC')}`",
+        f"Time: {format_when(when)}",
         "",
     ]
     for key, old, new in changes:
@@ -229,6 +244,19 @@ def build_discord_content(realm_name: str, changes: list[tuple[str, Any, Any]], 
             label = key.replace("_", " ")
             lines.append(f"• **{label}**: `{format_value(old)}` → `{format_value(new)}`")
     return "\n".join(lines)
+
+
+def build_token_report_content(snapshot: dict[str, Any], when: datetime) -> str:
+    """Scheduled snapshot: current US token (+ Draenor online), even if unchanged."""
+    return "\n".join(
+        [
+            "**WoW token report — US**",
+            f"Time: {format_when(when)}",
+            "",
+            f"• **token**: `{format_value(snapshot.get('token_gold'))}` gold",
+            f"• **Draenor**: `{format_online(snapshot.get('online'))}`",
+        ]
+    )
 
 
 def post_discord(webhook_url: str, content: str) -> None:
@@ -256,6 +284,7 @@ def poll_once(
     *,
     notify_on_first: bool,
     token_jump_gold: int,
+    force_token_report: bool = False,
 ) -> int:
     realm = fetch_realm()
     token = fetch_token()
@@ -272,12 +301,22 @@ def poll_once(
         f"token={snapshot['token_gold']}"
     )
 
+    # Scheduled report path: always refresh state and post current token (+ Draenor).
+    if force_token_report:
+        save_state(state_path, snapshot)
+        if not webhook_url:
+            print("DISCORD_WEBHOOK_URL unset; skipping token report", file=sys.stderr)
+            return 0
+        post_discord(webhook_url, build_token_report_content(snapshot, now))
+        print("posted scheduled Discord token report")
+        return 0
+
     if not isinstance(prev_snap, dict):
         save_state(state_path, snapshot)
         if notify_on_first and webhook_url:
             content = (
                 f"**WoW realm monitor started — {REALM_NAME} (US)**\n"
-                f"Time: `{now.strftime('%Y-%m-%d %H:%M:%S UTC')}`\n\n"
+                f"Time: {format_when(now)}\n\n"
                 f"• **status**: `{format_online(snapshot['online'])}`\n"
                 f"• **token**: `{format_value(snapshot['token_gold'])}` gold"
             )
@@ -315,8 +354,14 @@ def poll_once(
 def main(argv: list[str]) -> int:
     load_dotenv(ROOT / ".env")
 
-    once = "--once" in argv or os.environ.get("RUN_ONCE", "").lower() in {"1", "true", "yes"}
-    notify_on_first = os.environ.get("NOTIFY_ON_FIRST", "").lower() in {"1", "true", "yes"}
+    once = "--once" in argv or env_truthy("RUN_ONCE")
+    notify_on_first = env_truthy("NOTIFY_ON_FIRST")
+    # Either flag forces a scheduled-style token snapshot (skips change-alert filters).
+    force_token_report = (
+        env_truthy("FORCE_TOKEN_REPORT")
+        or env_truthy("REPORT_ONLY")
+        or "--report" in argv
+    )
     interval = env_int("POLL_INTERVAL_SECONDS", 240)  # default ~4 minutes
     token_jump_gold = env_int("TOKEN_JUMP_GOLD", 10000)
     if token_jump_gold < 0:
@@ -335,12 +380,17 @@ def main(argv: list[str]) -> int:
             file=sys.stderr,
         )
 
+    if force_token_report and not once:
+        # Report mode is a one-shot path (cron / Actions); do not loop.
+        once = True
+
     if once:
         return poll_once(
             state_path,
             webhook_url,
             notify_on_first=notify_on_first,
             token_jump_gold=token_jump_gold,
+            force_token_report=force_token_report,
         )
 
     print(
@@ -354,6 +404,7 @@ def main(argv: list[str]) -> int:
                 webhook_url,
                 notify_on_first=notify_on_first,
                 token_jump_gold=token_jump_gold,
+                force_token_report=False,
             )
             notify_on_first = False
         except Exception as exc:  # noqa: BLE001 — keep loop alive across transient failures

@@ -1,0 +1,51 @@
+name: Daily US token report
+
+# Intent: 09:00 and 17:00 America/Vancouver.
+# GitHub Actions cron is UTC-only, so these use Pacific *Standard* Time offsets:
+#   17:00 UTC = 09:00 PST
+#   01:00 UTC = 17:00 PST
+# During Pacific Daylight Time (roughly Mar–Nov) posts land one hour later locally
+# (10:00 / 18:00 PDT). Prefer America/Vancouver intent; adjust crons if strict PDT needed.
+
+on:
+  schedule:
+    - cron: "0 17 * * *" # 09:00 America/Vancouver (PST)
+    - cron: "0 1 * * *" # 17:00 America/Vancouver (PST)
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  report:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      # Share state.json with the regular poll workflow so baselines stay consistent.
+      - name: Restore last state
+        uses: actions/cache@v4
+        with:
+          path: state.json
+          key: draenor-state-${{ github.run_id }}
+          restore-keys: |
+            draenor-state-
+
+      - name: Require Discord webhook secret
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+        run: |
+          if [ -z "$DISCORD_WEBHOOK_URL" ]; then
+            echo "DISCORD_WEBHOOK_URL secret is not set" >&2
+            exit 1
+          fi
+          echo "DISCORD_WEBHOOK_URL secret is present (value redacted)"
+
+      - name: Post current US token report
+        env:
+          DISCORD_WEBHOOK_URL: ${{ secrets.DISCORD_WEBHOOK_URL }}
+          RUN_ONCE: "1"
+          FORCE_TOKEN_REPORT: "1"
+        run: python3 monitor.py
