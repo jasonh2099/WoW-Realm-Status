@@ -2,8 +2,10 @@ name: Draenor status poll
 
 on:
   schedule:
-    # ~every 5 minutes (GitHub may delay schedules under load)
-    - cron: "*/5 * * * *"
+    # ~every 5 minutes, offset from :00 to reduce schedule drops under hourly load.
+    # Cron expression intentionally changed from */5 so GitHub re-registers the schedule
+    # (workflow_dispatch worked; schedule had never fired on this private repo).
+    - cron: "3-59/5 * * * *"
   workflow_dispatch:
 
 permissions:
