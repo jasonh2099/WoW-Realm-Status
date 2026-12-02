@@ -1,12 +1,17 @@
 name: Draenor status poll
 
+# Native GitHub schedule is kept as a fallback, but on this private Free-tier repo
+# event=schedule has historically never fired. Prefer external cron → repository_dispatch
+# (see docs/EXTERNAL_CRON.md). Manual Run workflow still works via workflow_dispatch.
+
 on:
   schedule:
-    # ~every 5 minutes, offset from :00 to reduce schedule drops under hourly load.
-    # Cron expression intentionally changed from */5 so GitHub re-registers the schedule
-    # (workflow_dispatch worked; schedule had never fired on this private repo).
+    # ~every 5 minutes (fallback only — do not rely on this for private Free repos).
     - cron: "3-59/5 * * * *"
   workflow_dispatch:
+  repository_dispatch:
+    # External cron (cron-job.org, etc.) should POST event_type: draenor-poll
+    types: [draenor-poll]
 
 permissions:
   contents: read
@@ -45,4 +50,6 @@ jobs:
           RUN_ONCE: "1"
           # Absolute |Δ token_gold| to Discord-notify (default 10000 if unset)
           TOKEN_JUMP_GOLD: "10000"
+          # Occasional "still watching" Discord ping (hours between pings; 0 = off)
+          HEALTH_PING_HOURS: "24"
         run: python3 monitor.py

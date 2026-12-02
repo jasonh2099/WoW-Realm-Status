@@ -7,12 +7,19 @@ name: Daily US token report
 # During Pacific Daylight Time (roughly Mar–Nov) posts land one hour later locally
 # (~10:03 / ~18:03 PDT). Prefer America/Vancouver intent; adjust crons if strict PDT needed.
 
+# Native schedule kept as fallback only. On this private Free-tier repo,
+# event=schedule has never fired — use external cron → repository_dispatch
+# (event_type: token-report). See docs/EXTERNAL_CRON.md.
+
 on:
   schedule:
-    # Minute nudged from :00 → :03 so GitHub re-registers schedules (same PST intent).
+    # Minute nudged from :00 → :03 (same PST intent). Fallback only.
     - cron: "3 17 * * *" # ~09:03 America/Vancouver (PST)
     - cron: "3 1 * * *" # ~17:03 America/Vancouver (PST)
   workflow_dispatch:
+  repository_dispatch:
+    # External cron should POST event_type: token-report
+    types: [token-report]
 
 permissions:
   contents: read
