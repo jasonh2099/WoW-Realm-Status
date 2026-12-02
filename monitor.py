@@ -144,11 +144,22 @@ def load_state(path: Path) -> dict[str, Any] | None:
         return None
 
 
-def save_state(path: Path, snapshot: dict[str, Any]) -> None:
-    payload = {
+def save_state(
+    path: Path,
+    snapshot: dict[str, Any],
+    *,
+    last_health_ping_at: str | None = None,
+    prev: dict[str, Any] | None = None,
+) -> None:
+    payload: dict[str, Any] = {
         "updated_at": datetime.now(timezone.utc).isoformat(),
         "snapshot": snapshot,
     }
+    # Preserve prior health-ping timestamp unless this save records a new one.
+    prior_ping = None if not isinstance(prev, dict) else prev.get("last_health_ping_at")
+    ping = last_health_ping_at if last_health_ping_at is not None else prior_ping
+    if isinstance(ping, str) and ping.strip():
+        payload["last_health_ping_at"] = ping.strip()
     tmp = path.with_suffix(path.suffix + ".tmp")
     tmp.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n", encoding="utf-8")
     tmp.replace(path)
@@ -339,6 +350,48 @@ def build_startup_embed(snapshot: dict[str, Any], when: datetime) -> dict[str, A
     return embed
 
 
+def build_health_embed(snapshot: dict[str, Any], when: datetime) -> dict[str, Any]:
+    """Low-noise keep-alive: confirms the monitor ran without spamming alerts."""
+    embed = _embed_base(f"{REALM_NAME} (US) — Monitor OK", color=COLOR_NEUTRAL, when=when)
+    embed["description"] = "Scheduled poll succeeded (no status/token alert)."
+    embed["fields"] = [
+        {
+            "name": "Status",
+            "value": format_online_status(snapshot.get("online")),
+            "inline": True,
+        },
+        {
+            "name": "🪙 Token",
+            "value": f"`{format_value(snapshot.get('token_gold'))}` gold",
+            "inline": True,
+        },
+    ]
+    return embed
+
+
+def parse_iso_datetime(raw: Any) -> datetime | None:
+    if not isinstance(raw, str) or not raw.strip():
+        return None
+    text = raw.strip().replace("Z", "+00:00")
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.astimezone(timezone.utc)
+
+
+def health_ping_due(prev: dict[str, Any] | None, *, hours: int, now: datetime) -> bool:
+    """True when HEALTH_PING_HOURS > 0 and enough time has passed since last ping."""
+    if hours <= 0:
+        return False
+    last = parse_iso_datetime((prev or {}).get("last_health_ping_at"))
+    if last is None:
+        return True
+    return (now - last).total_seconds() >= hours * 3600
+
+
 def post_discord(
     webhook_url: str,
     *,
@@ -370,6 +423,28 @@ def post_discord(
         raise RuntimeError(f"Discord webhook HTTP {exc.code}: {body[:500]}") from exc
 
 
+def try_health_ping(
+    webhook_url: str | None,
+    *,
+    prev: dict[str, Any] | None,
+    snapshot: dict[str, Any],
+    now: datetime,
+    health_ping_hours: int,
+) -> str | None:
+    """
+    Post a quiet keep-alive embed at most once per HEALTH_PING_HOURS.
+    Returns the new last_health_ping_at ISO string when a ping was posted; else None.
+    """
+    if not health_ping_due(prev, hours=health_ping_hours, now=now):
+        return None
+    if not webhook_url:
+        print("DISCORD_WEBHOOK_URL unset; skipping health ping", file=sys.stderr)
+        return None
+    post_discord(webhook_url, embeds=[build_health_embed(snapshot, now)])
+    print(f"posted Discord health ping (every {health_ping_hours}h)")
+    return now.isoformat()
+
+
 def poll_once(
     state_path: Path,
     webhook_url: str | None,
@@ -377,6 +452,7 @@ def poll_once(
     notify_on_first: bool,
     token_jump_gold: int,
     force_token_report: bool = False,
+    health_ping_hours: int = 0,
 ) -> int:
     realm = fetch_realm()
     token = fetch_token()
@@ -395,7 +471,7 @@ def poll_once(
 
     # Scheduled report path: always refresh state and post current token only.
     if force_token_report:
-        save_state(state_path, snapshot)
+        save_state(state_path, snapshot, prev=prev)
         if not webhook_url:
             print("DISCORD_WEBHOOK_URL unset; skipping token report", file=sys.stderr)
             return 0
@@ -404,7 +480,7 @@ def poll_once(
         return 0
 
     if not isinstance(prev_snap, dict):
-        save_state(state_path, snapshot)
+        save_state(state_path, snapshot, prev=prev)
         if notify_on_first and webhook_url:
             post_discord(webhook_url, embeds=[build_startup_embed(snapshot, now)])
             print("posted initial Discord snapshot")
@@ -413,14 +489,20 @@ def poll_once(
         return 0
 
     changes = diff_fields(prev_snap, snapshot)
-    # Always persist full snapshot so ignored fields still baseline correctly.
-    save_state(state_path, snapshot)
     if not changes:
         print(
             "no changes "
             f"(online={snapshot.get('online')!r}; Discord only on true↔false flips "
             f"or |Δtoken|≥{token_jump_gold})"
         )
+        ping_at = try_health_ping(
+            webhook_url,
+            prev=prev,
+            snapshot=snapshot,
+            now=now,
+            health_ping_hours=health_ping_hours,
+        )
+        save_state(state_path, snapshot, last_health_ping_at=ping_at, prev=prev)
         return 0
 
     print("changes:", ", ".join(f"{k}: {o!r}->{n!r}" for k, o, n in changes))
@@ -433,13 +515,23 @@ def poll_once(
             "no Discord-worthy changes (state updated); "
             "online alerts require a true↔false flip"
         )
+        ping_at = try_health_ping(
+            webhook_url,
+            prev=prev,
+            snapshot=snapshot,
+            now=now,
+            health_ping_hours=health_ping_hours,
+        )
+        save_state(state_path, snapshot, last_health_ping_at=ping_at, prev=prev)
         return 0
 
     if not webhook_url:
         print("DISCORD_WEBHOOK_URL unset; skipping notify", file=sys.stderr)
+        save_state(state_path, snapshot, prev=prev)
         return 0
 
     post_discord(webhook_url, embeds=[build_change_embed(REALM_NAME, notify, now)])
+    save_state(state_path, snapshot, prev=prev)
     print("posted Discord update")
     return 0
 
@@ -457,9 +549,13 @@ def main(argv: list[str]) -> int:
     )
     interval = env_int("POLL_INTERVAL_SECONDS", 240)  # default ~4 minutes
     token_jump_gold = env_int("TOKEN_JUMP_GOLD", 10000)
+    health_ping_hours = env_int("HEALTH_PING_HOURS", 0)
     if token_jump_gold < 0:
         print("warning: TOKEN_JUMP_GOLD < 0; clamping to 0", file=sys.stderr)
         token_jump_gold = 0
+    if health_ping_hours < 0:
+        print("warning: HEALTH_PING_HOURS < 0; clamping to 0", file=sys.stderr)
+        health_ping_hours = 0
     state_path = Path(os.environ.get("STATE_FILE", str(DEFAULT_STATE_FILE))).expanduser()
     webhook_url = os.environ.get("DISCORD_WEBHOOK_URL", "").strip() or None
 
@@ -484,11 +580,13 @@ def main(argv: list[str]) -> int:
             notify_on_first=notify_on_first,
             token_jump_gold=token_jump_gold,
             force_token_report=force_token_report,
+            health_ping_hours=health_ping_hours,
         )
 
     print(
         f"polling every {interval}s; state={state_path}; "
-        f"token_jump_gold={token_jump_gold}"
+        f"token_jump_gold={token_jump_gold}; "
+        f"health_ping_hours={health_ping_hours}"
     )
     while True:
         try:
@@ -498,6 +596,7 @@ def main(argv: list[str]) -> int:
                 notify_on_first=notify_on_first,
                 token_jump_gold=token_jump_gold,
                 force_token_report=False,
+                health_ping_hours=health_ping_hours,
             )
             notify_on_first = False
         except Exception as exc:  # noqa: BLE001 — keep loop alive across transient failures
