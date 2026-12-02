@@ -14,8 +14,8 @@ name: Daily US token report
 on:
   schedule:
     # Minute nudged from :00 → :03 (same PST intent). Fallback only.
-    - cron: "3 17 * * *" # ~09:03 America/Vancouver (PST)
-    - cron: "3 1 * * *" # ~17:03 America/Vancouver (PST)
+    - cron: "4 17 * * *" # ~09:03 America/Vancouver (PST)
+    - cron: "4 1 * * *" # ~17:03 America/Vancouver (PST)
   workflow_dispatch:
   repository_dispatch:
     # External cron should POST event_type: token-report
