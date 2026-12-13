@@ -33,16 +33,42 @@ Create a **fine-grained personal access token** (or classic PAT with `repo` scop
 
 Expected success: **204 No Content**. GitHub’s accepted-permission header is `contents=write`.
 
-Most common cause when following older docs: fine-grained PAT has **Actions: Read and write** but **Contents** only **Read-only** → regenerate/edit the token with **Contents: Read and write**, paste the new value into the cron job’s `Authorization` header, Test Run again.
+cron-job.org’s *“Forbidden: the server refused…”* text means the **destination returned HTTP 403**. For this API: **401** ≈ bad/missing `Bearer` auth; **403** ≈ token accepted but not allowed to dispatch; **422** ≈ auth OK, body invalid; **204** ≈ success.
 
-Other checklist (in order):
+If Contents is already **Read and write** and cron HTTP auth is off, check in this order:
 
-1. Header value is exactly `Bearer ` + the real token (space after Bearer; not the literal placeholder `<YOUR_PAT>`)
-2. Fine-grained: Resource owner = your user; repository access includes **WoW-Realm-Status** only
-3. Classic PAT alternative: scope **`repo`** (not public_repo alone)
-4. Token belongs to an account that can push to the repo (usually the owner)
-5. Token not expired / revoked
-6. Leave cron-job.org **Requires HTTP authentication** OFF (that’s Basic Auth; Bearer goes in Headers)
+1. **Authorization value** — Key exactly `Authorization`; Value exactly `Bearer ` + token (space after Bearer). Not token-only, not `Bearer` without a space, not `<YOUR_PAT>`. Tab out of the Value field before Test Run (cron-job.org commits header values on blur).
+2. **Header keys** — separate rows for `Accept`, `Authorization`, `Content-Type` (not `Auth`).
+3. **Fine-grained scope** — Resource owner = repo owner; **Only select repositories** includes `WoW-Realm-Status` (not public-only); Contents **Read and write**; not expired. Prefer **Regenerate** / new token after permission changes, then paste the new secret into cron-job.org.
+4. **PAT account** — the GitHub user who owns the PAT must own/admin this repo.
+5. **Classic PAT alternate** — classic token with full **`repo`** scope (fast way to bypass fine-grained quirks).
+6. **POST + body** — method **POST**; body `{"event_type":"draenor-poll"}`; `Content-Type: application/json` (empty/`{}` body → **422**, not 403; GET → **404**).
+7. **Local curl / IMPORT FROM CURL** — if curl returns **204** but cron still Forbidden, the cron headers/UI are wrong; import the curl below. If curl returns **403** with `Resource not accessible by personal access token`, fix token/repo selection (steps 3–5).
+
+```bash
+printf 'Token: '; read -rs TOKEN; echo
+curl -sS -o /tmp/gh-dispatch.body -w 'HTTP %{http_code}\n' -X POST \
+  -H 'Accept: application/vnd.github+json' \
+  -H "Authorization: Bearer ${TOKEN}" \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Api-Version: 2022-11-28' \
+  https://api.github.com/repos/jasonh2099/WoW-Realm-Status/dispatches \
+  -d '{"event_type":"draenor-poll"}'
+head -c 400 /tmp/gh-dispatch.body; echo
+unset TOKEN
+```
+
+IMPORT FROM CURL template (replace `YOUR_TOKEN` only in the cron UI):
+
+```bash
+curl -X POST \
+  -H 'Accept: application/vnd.github+json' \
+  -H 'Authorization: Bearer YOUR_TOKEN' \
+  -H 'Content-Type: application/json' \
+  -H 'X-GitHub-Api-Version: 2022-11-28' \
+  -d '{"event_type":"draenor-poll"}' \
+  https://api.github.com/repos/jasonh2099/WoW-Realm-Status/dispatches
+```
 
 ### 2. Status poll every 5 minutes
 
