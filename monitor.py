@@ -115,6 +115,28 @@ def fetch_token() -> int | None:
     return int(price)
 
 
+def normalize_online(value: Any) -> bool | None:
+    """
+    Coerce Blizzard/JSON online flags to bool.
+
+    GraphQL usually returns JSON booleans, but lock-status fields on the same
+    payload are compared as the strings "true"/"false" in Blizzard's own UI —
+    accept those (and 0/1) so offline transitions are never dropped as non-bool.
+    """
+    if isinstance(value, bool):
+        return value
+    if isinstance(value, (int, float)) and value in (0, 1) and type(value) is not bool:
+        # bool is a subclass of int; handled above. Only bare 0/1 here.
+        return bool(int(value))
+    if isinstance(value, str):
+        text = value.strip().lower()
+        if text in {"true", "1", "yes", "up", "online"}:
+            return True
+        if text in {"false", "0", "no", "down", "offline"}:
+            return False
+    return None
+
+
 def snapshot_from_realm(realm: dict[str, Any], token: int | None) -> dict[str, Any]:
     lock = realm.get("realmLockStatus") or {}
     rtype = realm.get("type") or {}
@@ -125,7 +147,7 @@ def snapshot_from_realm(realm: dict[str, Any], token: int | None) -> dict[str, A
         "category": realm.get("category"),
         "locale": realm.get("locale"),
         "timezone": realm.get("timezone"),
-        "online": realm.get("online"),
+        "online": normalize_online(realm.get("online")),
         "type": rtype.get("name") or rtype.get("enum"),
         "population": pop.get("name") or pop.get("enum"),
         "locked_for_new_characters": lock.get("isLockedForNewCharacters"),
@@ -185,8 +207,10 @@ def diff_fields(old: dict[str, Any], new: dict[str, Any]) -> list[tuple[str, Any
 
 
 def is_online_flip(old: Any, new: Any) -> bool:
-    """True↔False only; ignore unknown/None transitions for Discord."""
-    return isinstance(old, bool) and isinstance(new, bool) and old != new
+    """UP↔DOWN only (both sides known); ignore unknown/None transitions for Discord."""
+    old_b = normalize_online(old)
+    new_b = normalize_online(new)
+    return old_b is not None and new_b is not None and old_b != new_b
 
 
 def is_token_jump(old: Any, new: Any, threshold: int) -> bool:
@@ -233,18 +257,20 @@ def format_value(value: Any) -> str:
 
 def format_online(value: Any) -> str:
     """Plain UP/DOWN label (logs / fallbacks)."""
-    if value is True:
+    normalized = normalize_online(value)
+    if normalized is True:
         return "UP"
-    if value is False:
+    if normalized is False:
         return "DOWN"
     return "unknown"
 
 
 def format_online_status(value: Any) -> str:
     """Emoji + UP/DOWN for Discord embeds."""
-    if value is True:
+    normalized = normalize_online(value)
+    if normalized is True:
         return "🟢 UP"
-    if value is False:
+    if normalized is False:
         return "🔴 DOWN"
     return "⚪ unknown"
 
@@ -308,7 +334,7 @@ def build_change_embed(
             )
 
     if has_online and not has_token:
-        color = COLOR_UP if online_new is True else COLOR_DOWN
+        color = COLOR_UP if normalize_online(online_new) is True else COLOR_DOWN
     elif has_token and not has_online:
         color = COLOR_TOKEN
     else:
@@ -469,14 +495,33 @@ def poll_once(
         f"token={snapshot['token_gold']}"
     )
 
-    # Scheduled report path: always refresh state and post current token only.
+    # Scheduled report path: always refresh state and post current token.
+    # Still emit online UP↔DOWN embeds here — otherwise a token-report run that
+    # lands during maintenance would save online=false and swallow the offline alert.
     if force_token_report:
+        embeds: list[dict[str, Any]] = []
+        if isinstance(prev_snap, dict):
+            online_flips = [
+                (key, old, new)
+                for key, old, new in diff_fields(prev_snap, snapshot)
+                if key == "online" and is_online_flip(old, new)
+            ]
+            if online_flips:
+                print(
+                    "online flip during token report:",
+                    ", ".join(f"{o!r}->{n!r}" for _, o, n in online_flips),
+                )
+                embeds.append(build_change_embed(REALM_NAME, online_flips, now))
         save_state(state_path, snapshot, prev=prev)
         if not webhook_url:
             print("DISCORD_WEBHOOK_URL unset; skipping token report", file=sys.stderr)
             return 0
-        post_discord(webhook_url, embeds=[build_token_report_embed(snapshot, now)])
-        print("posted scheduled Discord token report")
+        embeds.append(build_token_report_embed(snapshot, now))
+        post_discord(webhook_url, embeds=embeds)
+        if len(embeds) > 1:
+            print("posted Discord online flip + scheduled token report")
+        else:
+            print("posted scheduled Discord token report")
         return 0
 
     if not isinstance(prev_snap, dict):
