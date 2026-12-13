@@ -24,9 +24,25 @@ Create a **fine-grained personal access token** (or classic PAT with `repo` scop
 
 1. GitHub → Settings → Developer settings → Personal access tokens
 2. Fine-grained token → Resource owner = you → Repository access = **Only select** → `WoW-Realm-Status`
-3. Permissions → **Contents: Read-only**, **Metadata: Read-only**, **Actions: Read and write**  
+3. Permissions → **Contents: Read and write** (Metadata is included automatically)  
+   `POST /repos/.../dispatches` requires **Contents write**, not Actions write.  
    (classic PAT: `repo` is enough)
 4. Copy the token once; store it only in cron-job.org (never commit it)
+
+### Troubleshooting: cron-job.org “Forbidden” / HTTP 403
+
+Expected success: **204 No Content**. GitHub’s accepted-permission header is `contents=write`.
+
+Most common cause when following older docs: fine-grained PAT has **Actions: Read and write** but **Contents** only **Read-only** → regenerate/edit the token with **Contents: Read and write**, paste the new value into the cron job’s `Authorization` header, Test Run again.
+
+Other checklist (in order):
+
+1. Header value is exactly `Bearer ` + the real token (space after Bearer; not the literal placeholder `<YOUR_PAT>`)
+2. Fine-grained: Resource owner = your user; repository access includes **WoW-Realm-Status** only
+3. Classic PAT alternative: scope **`repo`** (not public_repo alone)
+4. Token belongs to an account that can push to the repo (usually the owner)
+5. Token not expired / revoked
+6. Leave cron-job.org **Requires HTTP authentication** OFF (that’s Basic Auth; Bearer goes in Headers)
 
 ### 2. Status poll every 5 minutes
 
