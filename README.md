@@ -63,9 +63,30 @@ Example crontab (every 5 minutes):
   1. `online` flips `true` ↔ `false`, or
   2. absolute `|Δ token_gold|` ≥ `TOKEN_JUMP_GOLD` (default **10000**; both up and down).
 - Other field changes are logged and saved, but do **not** ping Discord.
-- A separate **scheduled report** path (`FORCE_TOKEN_REPORT=1` / `REPORT_ONLY=1`) always posts the current US token (and time) only, even if unchanged.
+- A separate **scheduled report** path (`FORCE_TOKEN_REPORT=1` / `REPORT_ONLY=1`) always posts the current US token (and time) only, even if unchanged. If Draenor **also** flipped UP↔DOWN since the last saved state, that status embed is posted in the **same** webhook call (so a token-report run cannot swallow an offline alert).
+- `online` values are normalized (`true`/`false`/`"true"`/`"false"`/`0`/`1`) before compare/notify.
 - If `DISCORD_WEBHOOK_URL` is unset, the script still polls and updates state (useful for a dry run).
 - Transient fetch errors are logged; the loop keeps running.
+
+## Tests / offline dry-run
+
+No network required:
+
+```bash
+python3 test_monitor.py
+```
+
+Covers: UP→DOWN and DOWN→UP Discord-worthy flips, string `"false"` coercion, red/green embed colors, and **token-report must still post an offline flip** (fixture state `online=true` → mocked realm `online=false`).
+
+To simulate a flip locally without waiting for maintenance:
+
+```bash
+# 1) Seed prior state as UP
+printf '%s\n' '{"snapshot":{"realm":"Draenor","online":true,"token_gold":300000}}' > state.json
+# 2) Temporarily point fetch at a fixture, or wait for a real DOWN and run:
+RUN_ONCE=1 python3 monitor.py
+# Expect log: changes: online: True->False  and  posted Discord update
+```
 
 ## Tuning Discord thresholds
 
@@ -136,7 +157,7 @@ Native `schedule` entries remain as a fallback if GitHub starts honoring them la
 2. Each run restores `state.json` from the Actions cache, polls once, then saves state back — so Discord only fires on online flips / large token jumps (not every run, and not on population/lock noise).
 3. First run with an empty cache writes initial state and does **not** notify Discord (unless you later set `NOTIFY_ON_FIRST`).
 4. Optional: set Actions env `TOKEN_JUMP_GOLD` (default `10000`) to tune the token alert size.
-5. **Important:** a successful status poll with Draenor already `online=true` and unchanged is expected to be **silent** in Discord (except the optional health ping below). Only UP↔DOWN flips ping as alerts.
+5. **Important:** a successful status poll with Draenor already `online=true` and unchanged is expected to be **silent** in Discord (except the optional health ping below). Only UP↔DOWN flips ping as alerts. Short maintenance windows are **missed** unless something triggers this workflow about every 5 minutes (`draenor-poll` repository_dispatch) — native `schedule` alone has been ~daily here.
 6. `HEALTH_PING_HOURS=24` posts a small **Monitor OK** embed at most once per day when nothing else changed, so you can see the scheduler is alive.
 
 ### Daily token reports (9:00 / 17:00 America/Vancouver intent)

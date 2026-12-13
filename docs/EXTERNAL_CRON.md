@@ -2,16 +2,17 @@
 
 ## Why
 
-GitHub Actions **`schedule` (cron) still does not fire** on this repo.
+Offline Discord alerts require observing Draenor while it is actually `online=false`. Tuesday maintenance windows are often ~1–2 hours; a poll that only runs ~daily will see `online=true` before and after and **never** emit UP↔DOWN.
 
-Evidence (2026-12-02 afternoon America/Vancouver):
+Evidence (2026-12-13 America/Vancouver):
 
-| Filter | Count |
+| Filter (`draenor-status.yml`) | Count / notes |
 | --- | --- |
-| `event=schedule` | **0** (still, after public + cron rebinds) |
-| Working triggers | `workflow_dispatch`, `repository_dispatch` |
+| `event=repository_dispatch` (`draenor-poll`) | **3 total**, all on **2026-12-02** (agent smoke) — **no ongoing 5‑min external cron** |
+| `event=schedule` | Fires, but only ~**1×/day** (not every 5 min) — missed Dec 9 maintenance `15:00–17:15 UTC` |
+| Daily `token-report` | Works (token embeds post); large `\|Δtoken\|` on sparse polls also Discord |
 
-Repo is now **public**; workflows are `active`; Discord secret works; `repository_dispatch` successfully posts embeds. Native cron alone still means **no continuous Discord alerts**.
+Repo is **public**; Discord webhook works (token jump embeds confirmed in Actions logs). **Keep `draenor-poll` on an external 5‑minute cron** or offline windows will keep being missed.
 
 ## Recommended free fix: cron-job.org → `repository_dispatch`
 
